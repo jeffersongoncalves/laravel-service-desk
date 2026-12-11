@@ -127,3 +127,44 @@ it('downloads a single attachment including its base64 contents', function () {
         ->assertOk()
         ->assertJsonPath('data.contents', base64_encode('hello world'));
 });
+
+it('keeps uploads inside the ticket folder whatever the file name', function (string $fileName) {
+    $disk = Storage::disk(config('service-desk.ticket.attachment_disk', 'local'));
+    $disk->put('service-desk/attachments/victim/note.txt', 'original');
+
+    $uuid = ($this->createTicket)();
+
+    ($this->call)('POST', 'satellite-1', 'secret-1', "/service-desk/api/tickets/{$uuid}/attachments", [
+        'file_name' => $fileName,
+        'mime_type' => 'text/plain',
+        'contents' => base64_encode('overwritten'),
+        'actor' => ($this->actor)(),
+    ])->assertCreated()->assertJsonPath('data.file_name', 'note.txt');
+
+    expect($disk->get('service-desk/attachments/victim/note.txt'))->toBe('original')
+        ->and($disk->allFiles("service-desk/attachments/{$uuid}"))->toHaveCount(1)
+        ->and($disk->allFiles())->toHaveCount(2);
+})->with([
+    'forward slashes' => ['../victim/note.txt'],
+    'backslashes' => ['..\\victim\\note.txt'],
+    'mixed separators' => ['..\\victim/note.txt'],
+    'above the disk root' => ['../../../../../../note.txt'],
+]);
+
+it('does not overwrite an earlier attachment with the same file name', function () {
+    $uuid = ($this->createTicket)();
+
+    $upload = fn (string $contents) => ($this->call)('POST', 'satellite-1', 'secret-1', "/service-desk/api/tickets/{$uuid}/attachments", [
+        'file_name' => 'note.txt',
+        'mime_type' => 'text/plain',
+        'contents' => base64_encode($contents),
+        'actor' => ($this->actor)(),
+    ])->assertCreated()->json('data.uuid');
+
+    $first = $upload('first');
+    $upload('second');
+
+    ($this->call)('GET', 'satellite-1', 'secret-1', "/service-desk/api/tickets/{$uuid}/attachments/{$first}")
+        ->assertOk()
+        ->assertJsonPath('data.contents', base64_encode('first'));
+});

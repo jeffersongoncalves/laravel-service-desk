@@ -5,6 +5,7 @@ namespace JeffersonGoncalves\ServiceDesk\Services;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use JeffersonGoncalves\ServiceDesk\Events\AttachmentAdded;
 use JeffersonGoncalves\ServiceDesk\Events\AttachmentRemoved;
 use JeffersonGoncalves\ServiceDesk\Exceptions\InvalidAttachmentException;
@@ -86,17 +87,21 @@ class AttachmentService
      * Stores an attachment from raw bytes already in memory -- for the API
      * transport, which receives a satellite's file as base64 in a JSON
      * payload rather than as an uploaded file or a local path.
+     *
+     * The file name is untrusted: only its last segment is kept for display,
+     * and the stored file gets a generated name, as in store().
      */
     public function storeFromContents(Ticket $ticket, string $contents, string $fileName, string $mimeType, Model $uploadedBy, ?TicketComment $comment = null): TicketAttachment
     {
-        $this->validate(
-            (string) pathinfo($fileName, PATHINFO_EXTENSION),
-            (int) ceil(strlen($contents) / 1024)
-        );
+        // Not basename(): on Linux it keeps backslashes, which Flysystem then treats as separators.
+        $fileName = Str::afterLast(str_replace('\\', '/', $fileName), '/');
+        $extension = pathinfo($fileName, PATHINFO_EXTENSION);
+
+        $this->validate($extension, (int) ceil(strlen($contents) / 1024));
 
         $disk = config('service-desk.ticket.attachment_disk', 'local');
         $storagePath = config('service-desk.ticket.attachment_path', 'service-desk/attachments');
-        $destination = $storagePath.'/'.$ticket->uuid.'/'.$fileName;
+        $destination = $storagePath.'/'.$ticket->uuid.'/'.Str::random(40).($extension === '' ? '' : '.'.$extension);
 
         Storage::disk($disk)->put($destination, $contents);
 
